@@ -16,6 +16,10 @@ final class UploadPackage {
         return EXTENSIONS.contains(extension) ? extension : "";
     }
 
+    static int priority(String name) {
+        return extension(name).isEmpty() ? 1 : 0;
+    }
+
     static boolean isPackage(File file, String extension) {
         if (!EXTENSIONS.contains(extension)) {
             return false;

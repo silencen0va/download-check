@@ -13,6 +13,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Iterator;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -27,6 +30,12 @@ final class VirusTotal {
     static final int BAD_KEY = 401;
     static final int FORBIDDEN = 403;
     static final int RATE_LIMIT = 429;
+
+    static final class NotSent extends IOException {
+        NotSent(IOException cause) {
+            super(cause);
+        }
+    }
 
     static final class ApiError extends IOException {
         final int status;
@@ -45,8 +54,18 @@ final class VirusTotal {
         final int malicious;
         final int suspicious;
         final int evaluated;
+        long fetchedAt = System.currentTimeMillis();
+        final long analyzedAt;
+        final String engines;
 
         Report(String hash, String verdict, int malicious, int suspicious, int evaluated) {
+            this(hash, verdict, malicious, suspicious, evaluated, 0, "");
+        }
+
+        Report(String hash, String verdict, int malicious, int suspicious, int evaluated, long analyzedAt,
+               String engines) {
+            this.analyzedAt = analyzedAt;
+            this.engines = engines;
             this.hash = hash;
             this.verdict = verdict;
             this.malicious = malicious;
@@ -58,18 +77,8 @@ final class VirusTotal {
             return malicious > 0 || suspicious > 0;
         }
 
-        String label() {
-            if (hasDetections()) {
-                return "Вредоносных: " + malicious + ", подозрительных: " + suspicious;
-            }
-            switch (verdict) {
-                case "excluded": return "Проверка пропущена";
-                case "unknown": return "В VirusTotal нет отчёта";
-                case "in_progress": return "VirusTotal ещё проверяет файл";
-                case "no_results": return "В отчёте нет результатов";
-                case "error": return "Не удалось проверить файл";
-                default: return "Срабатываний нет · Антивирусов: " + evaluated;
-            }
+        boolean highRisk() {
+            return malicious + suspicious >= 3;
         }
     }
 
@@ -87,41 +96,72 @@ final class VirusTotal {
     }
 
     static String upload(File staged, String extension, String apiKey, BooleanSupplier allowed) throws IOException {
-        HttpsURLConnection connection = connect("files", apiKey);
+        HttpsURLConnection connection;
+        try {
+            connection = connect("files", apiKey);
+        } catch (IOException exception) {
+            throw new NotSent(exception);
+        }
+        return upload(staged, extension, connection, allowed);
+    }
+
+    static String upload(File staged, String extension, HttpsURLConnection connection, BooleanSupplier allowed)
+            throws IOException {
         String boundary = UUID.randomUUID().toString();
         byte[] prefix = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; "
                 + "filename=\"download" + extension + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII);
         byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
         try {
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setFixedLengthStreamingMode(prefix.length + staged.length() + suffix.length);
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-            try (InputStream source = new FileInputStream(staged); OutputStream request = connection.getOutputStream()) {
-                request.write(prefix);
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = source.read(buffer)) != -1) {
-                    if (!allowed.getAsBoolean()) {
-                        throw new IOException("Upload cancelled");
-                    }
-                    request.write(buffer, 0, count);
-                }
-                request.write(suffix);
-            }
-            String result = response(connection, connection.getResponseCode());
             try {
-                String id = new JSONObject(result).getJSONObject("data").getString("id");
-                if (!id.matches("[A-Za-z0-9_+=-]{1,512}")) {
-                    throw new IOException("Invalid analysis ID");
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(prefix.length + staged.length() + suffix.length);
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                try (InputStream source = new FileInputStream(staged); OutputStream request = connection.getOutputStream()) {
+                    request.write(prefix);
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = source.read(buffer)) != -1) {
+                        if (!allowed.getAsBoolean()) {
+                            throw new IOException("Upload cancelled");
+                        }
+                        request.write(buffer, 0, count);
+                    }
+                    request.write(suffix);
                 }
-                return id;
-            } catch (JSONException exception) {
-                throw new IOException("VirusTotal did not return an analysis ID", exception);
+            } catch (IOException exception) {
+                throw new NotSent(exception);
             }
+            return analysisId(connection);
         } finally {
             connection.disconnect();
+        }
+    }
+
+    static String rescan(String hash, String apiKey) throws IOException {
+        HttpsURLConnection connection = connect("files/" + hash + "/analyse", apiKey);
+        try {
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(0);
+            connection.getOutputStream().close();
+            return analysisId(connection);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static String analysisId(HttpsURLConnection connection) throws IOException {
+        String result = response(connection, connection.getResponseCode());
+        try {
+            String id = new JSONObject(result).getJSONObject("data").getString("id");
+            if (!id.matches("[A-Za-z0-9_+=-]{1,512}")) {
+                throw new IOException("Invalid analysis ID");
+            }
+            return id;
+        } catch (JSONException exception) {
+            throw new IOException("VirusTotal did not return an analysis ID", exception);
         }
     }
 
@@ -162,7 +202,7 @@ final class VirusTotal {
     static Report parseReport(String hash, String json) throws IOException {
         try {
             JSONObject attributes = new JSONObject(json).getJSONObject("data").getJSONObject("attributes");
-            return fromStats(hash, attributes.optJSONObject("last_analysis_stats"));
+            return fromStats(hash, attributes, "last_analysis_");
         } catch (JSONException exception) {
             throw new IOException("Invalid VirusTotal response", exception);
         }
@@ -172,19 +212,39 @@ final class VirusTotal {
         try {
             JSONObject attributes = new JSONObject(json).getJSONObject("data").getJSONObject("attributes");
             return "completed".equals(attributes.getString("status"))
-                    ? fromStats(hash, attributes.optJSONObject("stats"))
+                    ? fromStats(hash, attributes, "")
                     : new Report(hash, "in_progress", 0, 0, 0);
         } catch (JSONException exception) {
             throw new IOException("Invalid VirusTotal analysis response", exception);
         }
     }
 
-    private static Report fromStats(String hash, JSONObject stats) {
+    private static Report fromStats(String hash, JSONObject attributes, String prefix) {
+        JSONObject stats = attributes.optJSONObject(prefix + "stats");
+        JSONObject results = attributes.optJSONObject(prefix + "results");
+        long seconds = attributes.optLong(prefix + "date");
+        long date = seconds > 0 && seconds <= Long.MAX_VALUE / 1000 ? seconds * 1000 : 0;
+        Set<String> engines = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (results != null) {
+            Iterator<String> keys = results.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                JSONObject engine = results.optJSONObject(key);
+                if (engine == null) {
+                    continue;
+                }
+                String category = engine.optString("category");
+                if ("malicious".equals(category) || "suspicious".equals(category)) {
+                    engines.add(engine.optString("engine_name", key));
+                }
+            }
+        }
         int malicious = stats == null ? 0 : stats.optInt("malicious");
         int suspicious = stats == null ? 0 : stats.optInt("suspicious");
         int evaluated = stats == null ? 0 : malicious + suspicious
                 + stats.optInt("harmless") + stats.optInt("undetected");
-        return new Report(hash, evaluated > 0 ? "report" : "no_results", malicious, suspicious, evaluated);
+        return new Report(hash, evaluated > 0 ? "report" : "no_results", malicious, suspicious, evaluated,
+                date, String.join(", ", engines));
     }
 
     static String sha256(InputStream stream) throws IOException {

@@ -56,7 +56,7 @@ final class History extends SQLiteOpenHelper {
     }
 
     History(Context context) {
-        super(context, "downloads.db", null, 5);
+        super(context, "downloads.db", null, 6);
     }
 
     @Override public void onCreate(SQLiteDatabase database) {
@@ -66,6 +66,7 @@ final class History extends SQLiteOpenHelper {
                 + "size INTEGER, modified INTEGER, deleted INTEGER NOT NULL DEFAULT 0, source_host TEXT, skipped_format TEXT)");
         database.execSQL("CREATE TABLE state (name TEXT PRIMARY KEY, value INTEGER)");
         createSubmissions(database);
+        addReports(database);
     }
 
     @Override public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
@@ -83,6 +84,81 @@ final class History extends SQLiteOpenHelper {
         if (oldVersion < 5) {
             database.execSQL("ALTER TABLE history ADD COLUMN skipped_format TEXT");
         }
+        if (oldVersion < 6) {
+            addReports(database);
+        }
+    }
+
+    private void addReports(SQLiteDatabase database) {
+        database.execSQL("ALTER TABLE history ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0");
+        database.execSQL("ALTER TABLE history ADD COLUMN engines TEXT NOT NULL DEFAULT ''");
+        database.execSQL("ALTER TABLE history ADD COLUMN fetched INTEGER NOT NULL DEFAULT 0");
+        database.execSQL("CREATE TABLE manual (hash TEXT PRIMARY KEY, name TEXT, rescan INTEGER, "
+                + "analysis TEXT DEFAULT '', sent INTEGER DEFAULT 0, ready INTEGER DEFAULT 0)");
+    }
+
+    static final class Manual {
+        static final int SHARE = 0;
+        static final int RESCAN = 1;
+        static final int REFRESH = 2;
+
+        final String hash;
+        final String name;
+        final int operation;
+        final String analysis;
+        final long sent;
+        final long ready;
+
+        Manual(Cursor row) {
+            hash = row.getString(0);
+            name = row.getString(1);
+            operation = row.getInt(2);
+            analysis = row.getString(3);
+            sent = row.getLong(4);
+            ready = row.getLong(5);
+        }
+    }
+
+    void enqueue(String hash, String name, int operation) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.execSQL("INSERT INTO manual(hash,name,rescan) VALUES(?,?,?) "
+                + "ON CONFLICT(hash) DO UPDATE SET rescan=excluded.rescan WHERE manual.rescan=0",
+                new Object[] {hash, name, operation});
+    }
+
+    Manual nextManual() {
+        try (Cursor row = getReadableDatabase().rawQuery("SELECT hash,name,rescan,analysis,sent,ready "
+                + "FROM manual ORDER BY ready,rowid LIMIT 1", null)) {
+            return row.moveToFirst() ? new Manual(row) : null;
+        }
+    }
+
+    void awaitAnalysis(String hash, String id, long sent, long ready) {
+        getWritableDatabase().execSQL("UPDATE manual SET analysis=?,sent=?,ready=? WHERE hash=?",
+                new Object[] {id, sent, ready, hash});
+    }
+
+    VirusTotal.Report cached(String hash) {
+        try (Cursor row = getReadableDatabase().rawQuery(
+                "SELECT hash,verdict,malicious,suspicious,evaluated,analyzed,engines,fetched "
+                        + "FROM history WHERE hash=? ORDER BY id DESC LIMIT 1", new String[] {hash})) {
+            if (!row.moveToFirst()) {
+                return null;
+            }
+            VirusTotal.Report report = readReport(row, 0);
+            long age = System.currentTimeMillis() - report.fetchedAt;
+            long ttl = "report".equals(report.verdict) ? 3600000L : 300000L;
+            return age >= 0 && age < ttl && ("report".equals(report.verdict) || "unknown".equals(report.verdict))
+                    ? report : null;
+        }
+    }
+
+    private VirusTotal.Report readReport(Cursor row, int offset) {
+        VirusTotal.Report report = new VirusTotal.Report(row.getString(offset), row.getString(offset + 1),
+                row.getInt(offset + 2), row.getInt(offset + 3), row.getInt(offset + 4),
+                row.getLong(offset + 5), row.getString(offset + 6));
+        report.fetchedAt = row.getLong(offset + 7);
+        return report;
     }
 
     private void createSubmissions(SQLiteDatabase database) {
@@ -125,8 +201,12 @@ final class History extends SQLiteOpenHelper {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
-            saveObserved(database, path, stamp);
-            database.delete("submissions", "path=?", new String[] {path});
+            if (stamp == null) {
+                database.delete("manual", "hash=?", new String[] {report.hash});
+            } else {
+                saveObserved(database, path, stamp);
+                database.delete("submissions", "path=?", new String[] {path});
+            }
             ContentValues fields = new ContentValues();
             fields.put("path", path);
             fields.put("checked", System.currentTimeMillis());
@@ -135,8 +215,13 @@ final class History extends SQLiteOpenHelper {
             fields.put("malicious", report.malicious);
             fields.put("suspicious", report.suspicious);
             fields.put("evaluated", report.evaluated);
-            fields.put("size", stamp.size);
-            fields.put("modified", stamp.modified);
+            fields.put("analyzed", report.analyzedAt);
+            fields.put("engines", report.engines);
+            fields.put("fetched", report.fetchedAt);
+            if (stamp != null) {
+                fields.put("size", stamp.size);
+                fields.put("modified", stamp.modified);
+            }
             fields.put("source_host", sourceHost);
             fields.put("skipped_format", skippedFormat);
             long id = database.insertOrThrow("history", null, fields);
@@ -193,9 +278,9 @@ final class History extends SQLiteOpenHelper {
     DeleteTarget deleteTarget(long id) {
         try (Cursor row = getReadableDatabase().rawQuery(
                 "SELECT path, hash, size, modified FROM history AS result "
-                        + "WHERE id=? AND malicious>0 AND deleted=0 AND size IS NOT NULL AND modified IS NOT NULL "
+                        + "WHERE id=? AND malicious>0 AND malicious+suspicious>=3 AND deleted=0 AND size IS NOT NULL AND modified IS NOT NULL "
                         + "AND NOT EXISTS (SELECT 1 FROM history AS newer "
-                        + "WHERE newer.path=result.path AND newer.id>result.id)", new String[] {Long.toString(id)})) {
+                        + "WHERE (newer.path=result.path OR (newer.hash=result.hash AND newer.size IS NULL)) AND newer.id>result.id)", new String[] {Long.toString(id)})) {
             return row.moveToFirst() ? new DeleteTarget(row.getString(0), row.getString(1),
                     new DownloadDirectory.Stamp(row.getLong(2), row.getLong(3))) : null;
         }
@@ -210,13 +295,11 @@ final class History extends SQLiteOpenHelper {
     List<Entry> recent() {
         List<Entry> result = new ArrayList<>();
         try (Cursor rows = getReadableDatabase().rawQuery(
-                "SELECT path, checked, hash, verdict, malicious, suspicious, evaluated, deleted, source_host, skipped_format "
+                "SELECT path, checked, hash, verdict, malicious, suspicious, evaluated, analyzed, engines, fetched, deleted, source_host, skipped_format "
                         + "FROM history ORDER BY id DESC LIMIT 50", null)) {
             while (rows.moveToNext()) {
-                VirusTotal.Report report = new VirusTotal.Report(rows.getString(2), rows.getString(3),
-                        rows.getInt(4), rows.getInt(5), rows.getInt(6));
-                result.add(new Entry(rows.getString(0), report, rows.getLong(1), rows.getInt(7) != 0,
-                        rows.getString(8), rows.getString(9)));
+                result.add(new Entry(rows.getString(0), readReport(rows, 2), rows.getLong(1),
+                        rows.getInt(10) != 0, rows.getString(11), rows.getString(12)));
             }
         }
         return result;

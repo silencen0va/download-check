@@ -44,7 +44,6 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -111,7 +110,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = row();
         updates = new UpdateDialog(this);
         wide(header, label("Download Check", 18, TEXT, MEDIUM), 0);
-        Button update = button("Обновления", false, view -> updates.check());
+        Button update = button(getString(R.string.updates), false, view -> updates.check());
         update.setTextColor(ACCENT);
         update.setBackground(ripple(BACKGROUND, 8, 0));
         update.setPadding(dp(8), 0, dp(4), 0);
@@ -119,17 +118,17 @@ public final class MainActivity extends Activity {
         add(content, header, 0);
         add(content, monitorPanel(), 8);
         add(content, settingsPanel(), 16);
-        TextView exceptions = label("Исключения", 20, TEXT, MEDIUM);
+        TextView exceptions = label(getString(R.string.exceptions), 20, TEXT, MEDIUM);
         exceptions.setAccessibilityHeading(true);
         add(content, exceptions, 20);
         LinearLayout rules = panel(0);
-        siteCount = exceptionRow(rules, R.drawable.ic_site, "Сайты без проверки", this::showSiteExceptions);
+        siteCount = exceptionRow(rules, R.drawable.ic_site, getString(R.string.sites), this::showSiteExceptions);
         rule(rules, 0);
-        formatCount = exceptionRow(rules, R.drawable.ic_file, "Форматы без проверки", this::showFormatExceptions);
+        formatCount = exceptionRow(rules, R.drawable.ic_file, getString(R.string.formats), this::showFormatExceptions);
         add(content, rules, 10);
         updateCounts();
 
-        TextView historyTitle = label("История проверок", 22, TEXT, MEDIUM);
+        TextView historyTitle = label(getString(R.string.history), 22, TEXT, MEDIUM);
         historyTitle.setAccessibilityHeading(true);
         add(content, historyTitle, 28);
         results = column();
@@ -143,13 +142,13 @@ public final class MainActivity extends Activity {
         LinearLayout monitor = panel(16);
         LinearLayout top = row();
         LinearLayout info = column();
-        TextView title = label("Загрузки", 32, TEXT, MEDIUM);
+        TextView title = label(getString(R.string.downloads), 32, TEXT, MEDIUM);
         title.setAccessibilityHeading(true);
         add(info, title, 0);
         LinearLayout state = row();
         statusDot = new View(this);
         state.addView(statusDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        monitorStatus = label("Проверка выключена", 14, SECONDARY, REGULAR);
+        monitorStatus = label(getString(R.string.off), 14, SECONDARY, REGULAR);
         monitorStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         wide(state, monitorStatus, 8);
         add(info, state, 8);
@@ -160,11 +159,11 @@ public final class MainActivity extends Activity {
         top.addView(scanMark, illustration);
         add(monitor, top, 0);
 
-        monitorButton = button("Включить проверку", true, view -> toggleMonitor());
+        monitorButton = button(getString(R.string.start_monitor), true, view -> toggleMonitor());
         add(monitor, monitorButton, 16);
-        fileAccess = button("Разрешить доступ к файлам", false, view -> requestFileAccess());
+        fileAccess = button(getString(R.string.allow_files), false, view -> requestFileAccess());
         add(monitor, fileAccess, 8);
-        notificationAccess = button("Включить уведомления", false, view -> requestNotifications());
+        notificationAccess = button(getString(R.string.allow_notifications), false, view -> requestNotifications());
         add(monitor, notificationAccess, 8);
         return monitor;
     }
@@ -175,7 +174,7 @@ public final class MainActivity extends Activity {
         header.setPadding(dp(16), dp(12), dp(16), dp(12));
         header.setMinimumHeight(dp(64));
         LinearLayout title = column();
-        add(title, label("Ключ API VirusTotal", 16, TEXT, MEDIUM), 0);
+        add(title, label(getString(R.string.api_key), 16, TEXT, MEDIUM), 0);
         LinearLayout status = row();
         savedMark = icon(status, R.drawable.ic_saved, GREEN, 17, 0);
         keyStatus = label("", 14, MUTED, REGULAR);
@@ -205,8 +204,8 @@ public final class MainActivity extends Activity {
         add(settingsDetails, apiKey, 12);
 
         LinearLayout actions = row();
-        wide(actions, button("Сохранить", false, view -> saveKey()), 0);
-        Button getKey = button("Получить ключ", false, view -> openUrl(API_KEY_URL));
+        wide(actions, button(getString(R.string.save), false, view -> saveKey()), 0);
+        Button getKey = button(getString(R.string.get_key), false, view -> openUrl(API_KEY_URL));
         styleButton(getKey, false, true);
         wide(actions, getKey, 8);
         add(settingsDetails, actions, 8);
@@ -251,7 +250,7 @@ public final class MainActivity extends Activity {
         content.setPadding(dp(24), 0, dp(24), dp(12));
         content.setFocusableInTouchMode(true);
         scroll.addView(content);
-        add(content, label("Если Android не сохранил адрес загрузки, проверим файл как обычно.",
+        add(content, label(getString(R.string.origin_hint),
                 14, SECONDARY, REGULAR), 4);
 
         Switch pinterest = new Switch(this);
@@ -263,7 +262,7 @@ public final class MainActivity extends Activity {
         pinterest.setOnCheckedChangeListener((view, enabled) -> preferences.edit()
                 .putBoolean(SiteExceptions.PINTEREST, enabled).apply());
         add(content, pinterest, 4);
-        add(content, label("pinterest.com и картинки с pinimg.com", 13, SECONDARY, REGULAR), 0);
+        add(content, label(getString(R.string.pinterest), 13, SECONDARY, REGULAR), 0);
         rule(content, 16);
 
         EditText input = new EditText(this);
@@ -272,22 +271,22 @@ public final class MainActivity extends Activity {
         input.setTextSize(15);
         input.setTextColor(TEXT);
         input.setHintTextColor(MUTED);
-        input.setHint("Домен или ссылка");
+        input.setHint(getString(R.string.domain));
         input.setPadding(dp(12), dp(8), dp(12), dp(8));
         input.setMinHeight(dp(48));
         input.setBackground(shape(RAISED, 8, HAIRLINE));
         add(content, input, 12);
         LinearLayout domainList = column();
-        add(content, button("Добавить сайт", false, view -> {
+        add(content, button(getString(R.string.add_site), false, view -> {
             String domain = SiteExceptions.fromInput(input.getText().toString());
             if (domain.isEmpty()) {
-                input.setError("Введите адрес сайта, например example.com");
+                input.setError(getString(R.string.invalid_site));
                 return;
             }
             if ("pinterest.com".equals(domain) || "www.pinterest.com".equals(domain)) {
                 pinterest.setChecked(true);
             } else if (!domains.add(domain)) {
-                input.setError("Этот сайт уже в списке");
+                input.setError(getString(R.string.duplicate_site));
                 return;
             } else {
                 SiteExceptions.saveCustomDomains(preferences, domains);
@@ -300,10 +299,10 @@ public final class MainActivity extends Activity {
         showDomains(domainList, preferences, domains);
         content.requestFocus();
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Сайты без проверки")
+                .setTitle(getString(R.string.sites))
                 .setView(scroll)
                 .setOnDismissListener(ignored -> updateCounts())
-                .setPositiveButton("Готово", null)
+                .setPositiveButton(getString(R.string.done), null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
     }
@@ -326,7 +325,7 @@ public final class MainActivity extends Activity {
         content.setPadding(dp(24), 0, dp(24), dp(12));
         content.setFocusableInTouchMode(true);
         scroll.addView(content);
-        add(content, label("Для картинок сверяем расширение с заголовком файла.", 14, SECONDARY, REGULAR), 4);
+        add(content, label(getString(R.string.image_hint), 14, SECONDARY, REGULAR), 4);
 
         Map<String, Switch> switches = new HashMap<>();
         for (String format : FileFormatExceptions.IMAGE_FORMATS) {
@@ -348,8 +347,8 @@ public final class MainActivity extends Activity {
             add(content, toggle, 0);
         }
         rule(content, 8);
-        add(content, label("Свои расширения", 16, TEXT, MEDIUM), 12);
-        add(content, label("Для них учитываем только имя файла.", 13, SECONDARY, REGULAR), 4);
+        add(content, label(getString(R.string.custom), 16, TEXT, MEDIUM), 12);
+        add(content, label(getString(R.string.custom_hint), 13, SECONDARY, REGULAR), 4);
 
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -357,20 +356,20 @@ public final class MainActivity extends Activity {
         input.setTextSize(15);
         input.setTextColor(TEXT);
         input.setHintTextColor(MUTED);
-        input.setHint("Например, .pdf");
+        input.setHint(getString(R.string.extension));
         input.setPadding(dp(12), dp(8), dp(12), dp(8));
         input.setMinHeight(dp(48));
         input.setBackground(shape(RAISED, 8, HAIRLINE));
         add(content, input, 12);
         LinearLayout customList = column();
-        add(content, button("Добавить расширение", false, view -> {
+        add(content, button(getString(R.string.add_format), false, view -> {
             String format = FileFormatExceptions.fromInput(input.getText().toString());
             if (format.isEmpty()) {
-                input.setError("Введите одно расширение, например .pdf");
+                input.setError(getString(R.string.invalid_format));
                 return;
             }
             if (formats.contains(format)) {
-                input.setError("Это расширение уже в списке");
+                input.setError(getString(R.string.duplicate_format));
                 return;
             }
             Switch image = switches.get(format);
@@ -388,10 +387,10 @@ public final class MainActivity extends Activity {
         showCustomFormats(customList, preferences, formats);
         content.requestFocus();
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Форматы без проверки")
+                .setTitle(getString(R.string.formats))
                 .setView(scroll)
                 .setOnDismissListener(ignored -> updateCounts())
-                .setPositiveButton("Готово", null)
+                .setPositiveButton(getString(R.string.done), null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
     }
@@ -417,9 +416,9 @@ public final class MainActivity extends Activity {
             rule(list, 0);
             LinearLayout line = row();
             wide(line, label(rule, 14, TEXT, REGULAR), 0);
-            Button remove = button("Убрать", false, view -> removeRule.accept(rule));
+            Button remove = button(getString(R.string.remove), false, view -> removeRule.accept(rule));
             styleButton(remove, false, true);
-            remove.setContentDescription("Убрать исключение для " + rule);
+            remove.setContentDescription(getString(R.string.remove_rule, rule));
             line.addView(remove);
             add(list, line, 0);
         }
@@ -449,12 +448,12 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         ui.removeCallbacks(refresh);
-        String status = DownloadService.status;
+        String status = DownloadService.status == null ? getString(R.string.off) : DownloadService.status;
         if (!TextUtils.equals(status, monitorStatus.getText())) {
             monitorStatus.setText(status);
         }
         boolean running = DownloadService.running;
-        String command = running ? "Остановить проверку" : "Включить проверку";
+        String command = running ? getString(R.string.stop_monitor) : getString(R.string.start_monitor);
         if (statusDot.getBackground() == null || !TextUtils.equals(command, monitorButton.getText())) {
             monitorButton.setText(command);
             styleButton(monitorButton, !running, false);
@@ -472,12 +471,14 @@ public final class MainActivity extends Activity {
     private void toggleMonitor() {
         Intent service = new Intent(this, DownloadService.class);
         if (DownloadService.running) {
-            DownloadService.status = "Проверка выключена";
+            DownloadService.status = getString(R.string.off);
+            getSharedPreferences(DownloadService.SETTINGS, MODE_PRIVATE).edit()
+                    .putBoolean(DownloadService.ENABLED, false).apply();
             stopService(service);
         } else if (!ApiKey.isSaved(this)) {
             setSettingsOpen(true);
             apiKey.requestFocus();
-            toast("Сначала сохраните ключ VirusTotal");
+            toast(getString(R.string.need_key));
         } else if (!Environment.isExternalStorageManager()) {
             requestFileAccess();
         } else {
@@ -488,7 +489,7 @@ public final class MainActivity extends Activity {
     private void saveKey() {
         String entered = apiKey.getText().toString().trim();
         if (!entered.matches("[A-Fa-f0-9]{64}")) {
-            apiKey.setError("Скопируйте ключ целиком со страницы VirusTotal");
+            apiKey.setError(getString(R.string.invalid_key));
             return;
         }
         try {
@@ -498,28 +499,28 @@ public final class MainActivity extends Activity {
             setSettingsOpen(false);
             updateKeyHint();
             if (!DownloadService.running) {
-                DownloadService.status = "Проверка выключена";
+                DownloadService.status = getString(R.string.off);
             }
-            toast("Ключ сохранён");
+            toast(getString(R.string.saved));
         } catch (GeneralSecurityException exception) {
-            toast("Не удалось сохранить ключ");
+            toast(getString(R.string.save_error));
         }
     }
 
     private void updateKeyHint() {
         boolean saved = ApiKey.isSaved(this);
-        apiKey.setHint(saved ? "Новый ключ для замены" : "Вставьте ключ VirusTotal");
+        apiKey.setHint(saved ? getString(R.string.replace_key) : getString(R.string.paste_key));
         savedMark.setVisibility(saved ? View.VISIBLE : View.GONE);
         keyStatus.setPadding(saved ? dp(6) : 0, 0, 0, 0);
         keyStatus.setTextColor(saved ? GREEN : SECONDARY);
-        keyStatus.setText(saved ? "Ключ сохранён" : "Добавьте ключ для проверки");
+        keyStatus.setText(saved ? getString(R.string.saved) : getString(R.string.add_key));
     }
 
     private void setSettingsOpen(boolean open) {
         settingsOpen = open;
         settingsDetails.setVisibility(open ? View.VISIBLE : View.GONE);
         settingsChevron.setRotation(open ? 270 : 90);
-        settingsHeader.setStateDescription(open ? "Развёрнуты" : "Свёрнуты");
+        settingsHeader.setStateDescription(open ? getString(R.string.expanded) : getString(R.string.collapsed));
     }
 
     private void requestFileAccess() {
@@ -547,7 +548,7 @@ public final class MainActivity extends Activity {
     private Switch autoUploadSwitch() {
         SharedPreferences preferences = getSharedPreferences(DownloadService.SETTINGS, MODE_PRIVATE);
         Switch toggle = new Switch(this);
-        toggle.setText("Отправлять пакеты без отчёта");
+        toggle.setText(getString(R.string.auto_upload));
         toggle.setTextColor(TEXT);
         toggle.setTextSize(14);
         toggle.setTypeface(MEDIUM);
@@ -561,13 +562,11 @@ public final class MainActivity extends Activity {
                 return;
             }
             AlertDialog consent = new AlertDialog.Builder(this)
-                    .setTitle("Отправлять Android-пакеты в VirusTotal?")
-                    .setMessage("Сначала проверяем хэш файла. Если отчёта нет, приложение отправит APK, APKS, APKM или XAPK до 32 МБ целиком. "
-                            + "Партнёры VirusTotal могут получить к нему доступ. "
-                            + "Оставьте настройку выключенной для частных и рабочих сборок.")
-                    .setPositiveButton("Разрешить", (dialog, which) -> preferences.edit()
+                    .setTitle(getString(R.string.upload_question))
+                    .setMessage(R.string.upload_consent)
+                    .setPositiveButton(getString(R.string.allow), (dialog, which) -> preferences.edit()
                             .putBoolean(DownloadService.AUTO_UPLOAD, true).apply())
-                    .setNegativeButton("Отмена", (dialog, which) -> toggle.setChecked(false))
+                    .setNegativeButton(getString(R.string.cancel), (dialog, which) -> toggle.setChecked(false))
                     .setOnCancelListener(dialog -> toggle.setChecked(false))
                     .show();
             consent.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false);
@@ -604,13 +603,13 @@ public final class MainActivity extends Activity {
         if (recent.isEmpty()) {
             LinearLayout empty = column();
             empty.setPadding(dp(16), dp(16), dp(16), dp(16));
-            add(empty, label("Пока нет проверок", 16, TEXT, MEDIUM), 0);
-            add(empty, label("Результаты появятся, когда вы скачаете новый файл в «Загрузки».",
+            add(empty, label(getString(R.string.no_checks), 16, TEXT, MEDIUM), 0);
+            add(empty, label(getString(R.string.empty_hint),
                     14, SECONDARY, REGULAR), 4);
             add(list, empty, 0);
         }
         DateFormat date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT,
-                Locale.forLanguageTag("ru-RU"));
+                getResources().getConfiguration().getLocales().get(0));
         for (History.Entry entry : recent) {
             if (list.getChildCount() > 0) {
                 rule(list, 0);
@@ -630,32 +629,66 @@ public final class MainActivity extends Activity {
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         add(details, name, 0);
-        String result = entry.report.label();
+        String result = ReportText.summary(this, entry.report);
         if (entry.sourceHost != null) {
             result += " · " + entry.sourceHost;
         } else if (entry.skippedFormat != null) {
             result += " · " + FileFormatExceptions.label(entry.skippedFormat);
         }
-        add(details, label(result, 13, entry.report.hasDetections() ? ALERT : SECONDARY, REGULAR), 4);
-        add(details, label(entry.deleted ? "Файл удалён · " + date : date, 12, MUTED, REGULAR), 4);
+        int color = entry.report.highRisk() ? ALERT : entry.report.hasDetections() ? 0xffffd18c : SECONDARY;
+        add(details, label(result, 13, color, REGULAR), 4);
+        String info = ReportText.details(this, entry.report);
+        if (!info.isEmpty()) {
+            TextView extra = label(info, 13, SECONDARY, REGULAR);
+            extra.setMaxLines(4);
+            extra.setEllipsize(TextUtils.TruncateAt.END);
+            add(details, extra, 4);
+        }
+        add(details, label(getString(entry.deleted ? R.string.deleted_at : R.string.checked_at, date),
+                12, MUTED, REGULAR), 4);
         wide(row, details, 12);
-        boolean unknown = "unknown".equals(entry.report.verdict);
-        String url = unknown ? VIRUSTOTAL_URL : VirusTotal.REPORT_URL + entry.report.hash;
-        if (unknown || (!entry.report.hash.isEmpty() && !"error".equals(entry.report.verdict))) {
+        if (entry.report.hash.matches("[a-f0-9]{64}")) {
             icon(row, R.drawable.ic_chevron, MUTED, 20, 8);
-            row.setContentDescription(entry.path + ". " + entry.report.label() + ". "
-                    + (entry.deleted ? "Файл удалён. " : "") + date + ". "
-                    + (unknown ? "Открыть форму отправки в VirusTotal" : "Открыть отчёт VirusTotal"));
-            clickSurface(row, PANEL, 0, view -> openUrl(url));
+            clickSurface(row, PANEL, 0, view -> showReport(entry));
         }
         return row;
+    }
+
+    private void showReport(History.Entry entry) {
+        VirusTotal.Report report = entry.report;
+        boolean unknown = "unknown".equals(report.verdict);
+        String text = ReportText.summary(this, report) + "\n" + ReportText.details(this, report);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(entry.path)
+                .setMessage(text.trim())
+                .setNegativeButton(R.string.close, null)
+                .setNeutralButton(unknown ? R.string.upload_page : R.string.view_report,
+                        (dialog, which) -> openUrl(unknown ? VIRUSTOTAL_URL : VirusTotal.REPORT_URL + report.hash));
+        builder.setPositiveButton(R.string.rescan, (dialog, which) -> {
+            if (!ApiKey.isSaved(this)) {
+                setSettingsOpen(true);
+                toast(getString(R.string.need_key));
+                return;
+            }
+            try {
+                DownloadService.enqueue(this, report.hash, entry.path,
+                        unknown ? History.Manual.REFRESH : History.Manual.RESCAN);
+                toast(getString(R.string.queued));
+            } catch (IllegalStateException | SecurityException exception) {
+                toast(getString(R.string.failed));
+            }
+        });
+        AlertDialog dialog = builder.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
     }
 
     private void openUrl(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (ActivityNotFoundException exception) {
-            toast("На телефоне нет браузера");
+            toast(getString(R.string.no_browser));
         }
     }
 

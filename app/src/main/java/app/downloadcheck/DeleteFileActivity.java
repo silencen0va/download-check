@@ -44,16 +44,16 @@ public final class DeleteFileActivity extends Activity {
             return;
         }
         if (target == null) {
-            showMessage("Отчёт устарел");
+            showMessage(getString(R.string.stale));
             finish();
             return;
         }
         String path = BidiFormatter.getInstance().unicodeWrap(target.path);
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Удалить файл?")
-                .setMessage(path + "\n\nФайл будет удалён навсегда.")
-                .setNegativeButton("Отмена", (view, which) -> finish())
-                .setPositiveButton("Удалить", (view, which) -> worker.execute(() -> delete(id)))
+                .setTitle(getString(R.string.confirm_delete))
+                .setMessage(path + "\n\n" + getString(R.string.permanent))
+                .setNegativeButton(getString(R.string.cancel), (view, which) -> finish())
+                .setPositiveButton(getString(R.string.delete), (view, which) -> worker.execute(() -> delete(id)))
                 .setOnCancelListener(view -> finish())
                 .create();
         dialog.show();
@@ -67,9 +67,9 @@ public final class DeleteFileActivity extends Activity {
         try (History history = new History(this)) {
             History.DeleteTarget target = history.deleteTarget(id);
             if (target == null) {
-                message = "Отчёт устарел";
+                message = getString(R.string.stale);
             } else if (!Environment.isExternalStorageManager()) {
-                message = "Разрешите доступ к файлам в настройках Android";
+                message = getString(R.string.settings_files);
             } else {
                 File root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                         .getCanonicalFile();
@@ -77,14 +77,14 @@ public final class DeleteFileActivity extends Activity {
                 history.markDeleted(id);
                 DownloadService.historyRevision.incrementAndGet();
                 DownloadService.dismissDetection(this, id);
-                message = "Файл удалён";
+                message = getString(R.string.deleted);
             }
         } catch (NoSuchFileException exception) {
-            message = "Файла уже нет в папке «Загрузки»";
+            message = getString(R.string.missing);
         } catch (FileRemoval.FileChanged exception) {
-            message = "Файл изменился после проверки";
+            message = getString(R.string.changed);
         } catch (IOException | SecurityException exception) {
-            message = "Не удалось удалить файл";
+            message = getString(R.string.delete_failed);
         }
         String result = message;
         runOnUiThread(() -> {

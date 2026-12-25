@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -52,8 +53,16 @@ public final class DownloadService extends Service {
     static final String SETTINGS = "settings";
     static final String AUTO_UPLOAD = "autoUpload";
 
+    static final String ENABLED = "monitorEnabled";
+    private static final String MANUAL = "app.downloadcheck.MANUAL";
     static volatile boolean running;
-    static volatile String status = "Проверка выключена";
+    static volatile String status;
+    private int latestStart;
+
+    static void enqueue(Context context, String hash, String name, int operation) {
+        context.startForegroundService(new Intent(context, DownloadService.class).setAction(MANUAL)
+                .putExtra("hash", hash).putExtra("name", name).putExtra("operation", operation));
+    }
     static final AtomicLong historyRevision = new AtomicLong();
 
     private static final class Candidate {
@@ -88,20 +97,32 @@ public final class DownloadService extends Service {
     private Map<String, DownloadDirectory.Stamp> observed;
     private long throttleBackoff = 60_000;
     private long networkBackoff = 20_000;
-    private String waitingReason = "Очередь VirusTotal";
+    private String waitingReason;
 
     @Override public IBinder onBind(Intent intent) {
         return null;
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
         if (intent != null && STOP.equals(intent.getAction())) {
-            status = "Проверка выключена";
+            settings.edit().putBoolean(ENABLED, false).apply();
+            status = getString(R.string.off);
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (worker != null) {
-            return START_STICKY;
+        boolean manual = intent != null && MANUAL.equals(intent.getAction());
+        if (intent != null && !manual) {
+            settings.edit().putBoolean(ENABLED, true).apply();
+        }
+        running = settings.getBoolean(ENABLED, false);
+        if (worker == null) {
+            history = new History(this);
+            quota = getSharedPreferences("quota", MODE_PRIVATE);
+            waitingReason = getString(R.string.waiting);
+            thread = new HandlerThread("Download monitor", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            thread.start();
+            worker = new Handler(thread.getLooper());
         }
         createChannels();
         Notification notification = foregroundNotification();
@@ -111,12 +132,16 @@ public final class DownloadService extends Service {
             startForeground(MONITOR_NOTIFICATION, notification);
         }
 
-        running = true;
-        status = "Открываем папку «Загрузки»";
-        thread = new HandlerThread("Download monitor", android.os.Process.THREAD_PRIORITY_BACKGROUND);
-        thread.start();
-        worker = new Handler(thread.getLooper());
-        worker.post(tick);
+        worker.post(() -> {
+            latestStart = startId;
+            if (manual) {
+                history.enqueue(intent.getStringExtra("hash"), intent.getStringExtra("name"),
+                        intent.getIntExtra("operation", History.Manual.SHARE));
+            } else {
+                status = getString(R.string.opening);
+            }
+            reconcile();
+        });
         return START_STICKY;
     }
 
@@ -128,9 +153,6 @@ public final class DownloadService extends Service {
         if (!root.isDirectory() && !root.mkdirs() && !root.isDirectory()) {
             throw new IOException("Download directory is unavailable");
         }
-        quota = getSharedPreferences("quota", MODE_PRIVATE);
-        settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
-        history = new History(this);
         observed = history.observedFiles();
         hasBaseline = history.hasBaseline();
         initialized = true;
@@ -140,8 +162,29 @@ public final class DownloadService extends Service {
         if (stopped) {
             return;
         }
+        int start = latestStart;
+        History.Manual manual = history.nextManual();
+        long nowWall = System.currentTimeMillis();
+        if (manual != null) {
+            long wait = Math.max(manual.ready, quota.getLong("nextRequest", 0)) - nowWall;
+            if (wait <= 0) {
+                checkManual(manual);
+                schedule(500);
+                return;
+            }
+            if (!running || !Environment.isExternalStorageManager()) {
+                status = getString(R.string.awaiting);
+                schedule(Math.min(wait, RECONCILE_MS));
+                return;
+            }
+        }
+        if (!running) {
+            status = getString(R.string.off);
+            stopSelf(start);
+            return;
+        }
         if (!Environment.isExternalStorageManager()) {
-            stopWithStatus("Нужен доступ к файлам");
+            stopWithStatus(getString(R.string.requires_files));
             return;
         }
         try {
@@ -149,16 +192,16 @@ public final class DownloadService extends Service {
                 initialize();
             }
         } catch (GeneralSecurityException exception) {
-            stopWithStatus("Сохраните ключ VirusTotal заново");
+            stopWithStatus(getString(R.string.key_again));
             return;
         } catch (IOException exception) {
-            stopWithStatus("Папка «Загрузки» недоступна");
+            stopWithStatus(getString(R.string.unavailable));
             return;
         }
 
         DownloadDirectory snapshot = DownloadDirectory.read(root);
         if (snapshot.directories.isEmpty()) {
-            status = "Ждём доступа к папке «Загрузки»";
+            status = getString(R.string.await_folder);
             schedule(RECONCILE_MS);
             return;
         }
@@ -174,6 +217,10 @@ public final class DownloadService extends Service {
         long now = SystemClock.elapsedRealtime();
         filesBeingWritten.entrySet().removeIf(entry -> entry.getValue() <= now);
         checkNext();
+        if (manual != null) {
+            long nextManual = Math.max(manual.ready, quota.getLong("nextRequest", 0));
+            worker.postDelayed(tick, Math.max(1, nextManual - System.currentTimeMillis()));
+        }
     }
 
     private void updateCandidates(DownloadDirectory snapshot) {
@@ -212,7 +259,7 @@ public final class DownloadService extends Service {
             return;
         }
         if (pending.isEmpty()) {
-            status = "Проверка включена";
+            status = getString(R.string.on);
             schedule(RECONCILE_MS);
             return;
         }
@@ -226,13 +273,15 @@ public final class DownloadService extends Service {
         }
         long wait = quota.getLong("nextRequest", 0) - System.currentTimeMillis();
         if (wait > 0) {
-            status = waitingReason + " · В очереди " + pending.size();
+            status = getString(R.string.queue_count, waitingReason, pending.size());
             schedule(Math.min(wait, sourceDelay));
             return;
         }
 
         long delay = sourceDelay;
-        for (Map.Entry<String, Candidate> entry : pending.entrySet()) {
+        List<Map.Entry<String, Candidate>> queue = new ArrayList<>(pending.entrySet());
+        queue.sort(java.util.Comparator.comparingInt(entry -> UploadPackage.priority(entry.getKey())));
+        for (Map.Entry<String, Candidate> entry : queue) {
             Candidate candidate = entry.getValue();
             long ready = Math.max(candidate.readyAt, candidate.retryAt);
             if (!domains.isEmpty()) {
@@ -243,14 +292,14 @@ public final class DownloadService extends Service {
                     delay = Math.min(delay, candidate.retryAt - now);
                     continue;
                 }
-                status = "Проверяем файл";
+                status = getString(R.string.checking);
                 check(entry.getKey(), candidate);
                 schedule(500);
                 return;
             }
             delay = Math.min(delay, ready - now);
         }
-        status = "Ждём файл или отчёт · В очереди " + pending.size();
+        status = getString(R.string.settling, pending.size());
         schedule(delay);
     }
 
@@ -351,7 +400,7 @@ public final class DownloadService extends Service {
         try {
             String apiKey = ApiKey.load(this);
             if (apiKey.isEmpty()) {
-                stopWithStatus("Добавьте ключ API VirusTotal");
+                stopWithStatus(getString(R.string.key_missing));
                 return;
             }
             History.Submission submission = history.submission(path, candidate.stamp);
@@ -365,12 +414,12 @@ public final class DownloadService extends Service {
             throttleBackoff = 60_000;
             networkBackoff = 20_000;
         } catch (GeneralSecurityException exception) {
-            stopWithStatus("Сохраните ключ VirusTotal заново");
+            stopWithStatus(getString(R.string.key_again));
         } catch (VirusTotal.ApiError exception) {
             if (exception.status == VirusTotal.BAD_KEY || exception.status == VirusTotal.FORBIDDEN) {
-                stopWithStatus("VirusTotal отклонил ключ API");
+                stopWithStatus(getString(R.string.rejected));
             } else if (exception.status == VirusTotal.RATE_LIMIT) {
-                waitFor(Math.max(throttleBackoff, exception.retryAfterMs), "Лимит VirusTotal исчерпан");
+                waitFor(Math.max(throttleBackoff, exception.retryAfterMs), getString(R.string.rate_limit));
                 throttleBackoff = Math.min(throttleBackoff * 2, 60 * 60_000);
             } else if (exception.status >= 500 || exception.status == 408) {
                 retryConnection();
@@ -407,8 +456,11 @@ public final class DownloadService extends Service {
         if (deferWhileDownloading(file, candidate) || skipCurrentException(path, candidate, file)) {
             return;
         }
-        waitFor(API_INTERVAL_MS, "Очередь VirusTotal");
-        VirusTotal.Report report = VirusTotal.lookup(hash, apiKey);
+        VirusTotal.Report report = history.cached(hash);
+        if (report == null) {
+            waitFor(API_INTERVAL_MS, getString(R.string.waiting));
+            report = VirusTotal.lookup(hash, apiKey);
+        }
         if (candidate.stamp.matches(DownloadDirectory.stamp(file))) {
             if ("unknown".equals(report.verdict) && autoUploadAllowed()
                     && !UploadPackage.extension(file.getName()).isEmpty()
@@ -441,13 +493,16 @@ public final class DownloadService extends Service {
             }
             long started = System.currentTimeMillis();
             history.saveSubmission(path, candidate.stamp, new History.Submission(candidate.unknownHash, "", started));
-            waitFor(API_INTERVAL_MS, "Очередь VirusTotal");
-            status = "Отправляем файл в VirusTotal";
+            waitFor(API_INTERVAL_MS, getString(R.string.waiting));
+            status = getString(R.string.uploading);
             try {
                 String analysisId = VirusTotal.upload(staged, extension, apiKey, this::autoUploadAllowed);
                 history.saveSubmission(path, candidate.stamp,
                         new History.Submission(candidate.unknownHash, analysisId, started));
                 candidate.retryAt = SystemClock.elapsedRealtime() + POLL_INTERVAL_MS;
+            } catch (VirusTotal.NotSent exception) {
+                history.deleteSubmission(path);
+                throw exception;
             } catch (VirusTotal.ApiError exception) {
                 if (exception.status == VirusTotal.RATE_LIMIT || exception.status == VirusTotal.BAD_KEY
                         || exception.status == VirusTotal.FORBIDDEN) {
@@ -492,7 +547,7 @@ public final class DownloadService extends Service {
 
     private void pollAnalysis(String path, Candidate candidate, History.Submission submission, String apiKey)
             throws IOException {
-        waitFor(API_INTERVAL_MS, "Очередь VirusTotal");
+        waitFor(API_INTERVAL_MS, getString(R.string.waiting));
         VirusTotal.Report report;
         if (submission.analysisId.isEmpty()) {
             report = VirusTotal.lookup(submission.hash, apiKey);
@@ -521,8 +576,63 @@ public final class DownloadService extends Service {
         }
     }
 
+    private void checkManual(History.Manual job) {
+        status = getString(R.string.checking);
+        VirusTotal.Report report;
+        try {
+            String key = ApiKey.load(this);
+            if (key.isEmpty()) {
+                stopWithStatus(getString(R.string.key_missing));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (!job.analysis.isEmpty()) {
+                waitFor(API_INTERVAL_MS, getString(R.string.waiting));
+                report = VirusTotal.getAnalysis(job.hash, job.analysis, key);
+                if ("in_progress".equals(report.verdict) && now - job.sent < ANALYSIS_WINDOW_MS) {
+                    history.awaitAnalysis(job.hash, job.analysis, job.sent, now + POLL_INTERVAL_MS);
+                    return;
+                }
+            } else if (job.operation == History.Manual.RESCAN) {
+                waitFor(API_INTERVAL_MS, getString(R.string.waiting));
+                String id = VirusTotal.rescan(job.hash, key);
+                history.awaitAnalysis(job.hash, id, now, now + POLL_INTERVAL_MS);
+                return;
+            } else {
+                report = job.operation == History.Manual.SHARE ? history.cached(job.hash) : null;
+                if (report == null) {
+                    waitFor(API_INTERVAL_MS, getString(R.string.waiting));
+                    report = VirusTotal.lookup(job.hash, key);
+                }
+            }
+            throttleBackoff = 60_000;
+            networkBackoff = 20_000;
+        } catch (GeneralSecurityException exception) {
+            stopWithStatus(getString(R.string.key_again));
+            return;
+        } catch (VirusTotal.ApiError exception) {
+            if (exception.status == VirusTotal.RATE_LIMIT) {
+                waitFor(Math.max(throttleBackoff, exception.retryAfterMs), getString(R.string.rate_limit));
+                throttleBackoff = Math.min(throttleBackoff * 2, 60 * 60_000);
+                return;
+            }
+            if (exception.status >= 500 || exception.status == 408) {
+                retryConnection();
+                return;
+            }
+            String verdict = exception.status == VirusTotal.NOT_FOUND ? "unknown" : "error";
+            report = new VirusTotal.Report(job.hash, verdict, 0, 0, 0);
+        } catch (IOException exception) {
+            retryConnection();
+            return;
+        }
+        long id = history.record(job.name, null, report, null, null);
+        historyRevision.incrementAndGet();
+        notifyResult(id, job.name, report, false);
+    }
+
     private void retryConnection() {
-        waitFor(networkBackoff, "Ждём связи с VirusTotal");
+        waitFor(networkBackoff, getString(R.string.offline));
         networkBackoff = Math.min(networkBackoff * 2, 10 * 60_000);
     }
 
@@ -544,7 +654,7 @@ public final class DownloadService extends Service {
         pending.remove(path);
         historyRevision.incrementAndGet();
         if (sourceHost == null && skippedFormat == null) {
-            notifyResult(id, path, report);
+            notifyResult(id, path, report, true);
         }
     }
 
@@ -606,11 +716,11 @@ public final class DownloadService extends Service {
     private void createChannels() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(MONITOR_CHANNEL,
-                "Наблюдение за загрузками", NotificationManager.IMPORTANCE_LOW));
+                getString(R.string.channel_monitor), NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel(RESULTS_CHANNEL,
-                "Результаты проверки", NotificationManager.IMPORTANCE_LOW));
+                getString(R.string.channel_results), NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel(ALERTS_CHANNEL,
-                "Срабатывания VirusTotal", NotificationManager.IMPORTANCE_HIGH));
+                getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH));
     }
 
     private PendingIntent openApp() {
@@ -624,29 +734,31 @@ public final class DownloadService extends Service {
         return new Notification.Builder(this, MONITOR_CHANNEL)
                 .setSmallIcon(R.drawable.ic_check)
                 .setContentTitle("Download Check")
-                .setContentText("Проверяем новые файлы в «Загрузках»")
+                .setContentText(running ? getString(R.string.monitoring) : getString(R.string.checking))
                 .setOngoing(true)
                 .setContentIntent(openApp())
-                .addAction(new Notification.Action.Builder(null, "Остановить", stop).build())
+                .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop).build())
                 .build();
     }
 
-    private void notifyResult(long id, String path, VirusTotal.Report report) {
-        boolean alert = report.hasDetections();
+    private void notifyResult(long id, String path, VirusTotal.Report report, boolean local) {
+        boolean alert = report.highRisk();
+        String label = ReportText.summary(this, report);
+        String details = ReportText.details(this, report);
         String channel = alert ? ALERTS_CHANNEL : RESULTS_CHANNEL;
         Notification.Builder notification = new Notification.Builder(this, channel)
                 .setSmallIcon(R.drawable.ic_check)
-                .setContentTitle(alert ? "Есть срабатывания антивирусов" : report.label())
+                .setContentTitle(label)
                 .setContentText(new File(path).getName())
-                .setStyle(new Notification.BigTextStyle().bigText(path + "\n" + report.label()))
+                .setStyle(new Notification.BigTextStyle().bigText(path + "\n" + label + "\n" + details))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(openApp());
-        if (report.malicious > 0) {
+        if (local && alert && report.malicious > 0) {
             Intent delete = new Intent(this, DeleteFileActivity.class)
                     .setData(Uri.fromParts("downloadcheck", Long.toString(id), null));
             PendingIntent action = PendingIntent.getActivity(this, 0, delete, PendingIntent.FLAG_IMMUTABLE);
-            Notification.Action.Builder button = new Notification.Action.Builder(null, "Удалить файл", action)
+            Notification.Action.Builder button = new Notification.Action.Builder(null, getString(R.string.delete_file), action)
                     .setSemanticAction(Notification.Action.SEMANTIC_ACTION_DELETE);
             if (Build.VERSION.SDK_INT >= 31) {
                 button.setAuthenticationRequired(true);

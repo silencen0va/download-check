@@ -55,7 +55,7 @@ public final class InstallResult extends BroadcastReceiver {
             }
         }
         String message = status == PackageInstaller.STATUS_FAILURE_ABORTED
-                ? "Обновление отменено" : "Android не смог установить обновление";
+                ? context.getString(R.string.cancelled) : context.getString(R.string.install_failed);
         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
     }
 }

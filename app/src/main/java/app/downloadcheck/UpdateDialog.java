@@ -31,9 +31,9 @@ final class UpdateDialog {
         String current = AppUpdate.installed(activity).versionName;
         AlertDialog window = new AlertDialog.Builder(activity)
                 .setTitle("Download Check " + current)
-                .setMessage("Ищем обновления…")
-                .setNegativeButton("Закрыть", null)
-                .setPositiveButton("Обновить", null)
+                .setMessage(activity.getString(R.string.checking_updates))
+                .setNegativeButton(activity.getString(R.string.close), null)
+                .setPositiveButton(activity.getString(R.string.update), null)
                 .show();
         dialog = window;
         window.setOnDismissListener(ignored -> {
@@ -50,15 +50,15 @@ final class UpdateDialog {
             try {
                 AppUpdate update = AppUpdate.latest(current);
                 if (update == null) {
-                    show(window, "У вас последняя версия.", null, null);
+                    show(window, activity.getString(R.string.latest), null, null);
                 } else {
-                    show(window, "Доступна версия " + update.version + ". Приложение само загрузит обновление с GitHub.",
-                            "Обновить", () -> requestInstall(update));
+                    show(window, activity.getString(R.string.update_offer, update.version),
+                            activity.getString(R.string.update), () -> requestInstall(update));
                 }
             } catch (IOException exception) {
-                retry(window, "Не удалось связаться с GitHub. Проверьте подключение к интернету.");
+                retry(window, activity.getString(R.string.github_error));
             } catch (JSONException exception) {
-                retry(window, "Файл обновления пока недоступен.");
+                retry(window, activity.getString(R.string.update_missing));
             }
         });
     }
@@ -68,15 +68,14 @@ final class UpdateDialog {
             install(update);
             return;
         }
-        show(dialog, "Разрешите установку приложений из этого источника в настройках Android. "
-                + "Затем вернитесь сюда для обновления.", "В настройки", () -> {
+        show(dialog, activity.getString(R.string.install_access), activity.getString(R.string.settings), () -> {
             awaitingPermission = update;
             try {
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.fromParts("package", activity.getPackageName(), null)));
             } catch (ActivityNotFoundException | SecurityException exception) {
                 awaitingPermission = null;
-                show(dialog, "Не удалось открыть настройки установки приложений.", null, null);
+                show(dialog, activity.getString(R.string.settings_failed), null, null);
             }
         });
     }
@@ -91,21 +90,21 @@ final class UpdateDialog {
 
     private void install(AppUpdate update) {
         AlertDialog window = dialog;
-        show(window, "Загружаем и проверяем версию " + update.version + "…", null, null);
+        show(window, activity.getString(R.string.preparing, update.version), null, null);
         task = worker.submit(() -> {
             try {
                 update.install(activity.getApplicationContext());
                 activity.runOnUiThread(window::dismiss);
             } catch (SecurityException exception) {
-                retry(window, "Проверка обновления не прошла. Установка остановлена.");
+                retry(window, activity.getString(R.string.verify_error));
             } catch (IOException | RuntimeException exception) {
-                retry(window, "Не удалось загрузить или установить обновление.");
+                retry(window, activity.getString(R.string.update_failed));
             }
         });
     }
 
     private void retry(AlertDialog window, String message) {
-        show(window, message, "Повторить", () -> {
+        show(window, message, activity.getString(R.string.retry), () -> {
             window.dismiss();
             check();
         });
