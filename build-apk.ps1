@@ -69,7 +69,7 @@ try {
     Invoke-Tool $aapt @('link', '-o', $unsigned, '-I', $platform,
         '--manifest', $manifest, '--java', $symbols,
         '--min-sdk-version', '30', '--target-sdk-version', '35',
-        '--version-code', '4', '--version-name', '0.4.0', $resources)
+        '--version-code', '5', '--version-name', '0.4.1', $resources)
 
     $files = (Get-ChildItem -LiteralPath (Join-Path $source 'java'), $symbols -Filter '*.java' -Recurse).FullName
     Invoke-Tool (Join-Path $Jdk 'bin\javac.exe') (@('--release', '11', '-encoding', 'UTF-8',

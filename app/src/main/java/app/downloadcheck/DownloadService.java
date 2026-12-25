@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -41,6 +42,7 @@ public final class DownloadService extends Service {
     private static final String ALERTS_CHANNEL = "detections";
     private static final long RECONCILE_MS = 30_000;
     private static final long SETTLE_MS = 5_000;
+    private static final long WRITE_EVENT_TIMEOUT_MS = 2 * 60_000;
     private static final long SOURCE_GRACE_MS = 3_000;
     private static final long API_INTERVAL_MS = 16_000;
     private static final long POLL_INTERVAL_MS = 30_000;
@@ -71,6 +73,7 @@ public final class DownloadService extends Service {
 
     private final Map<File, FileObserver> watchers = new HashMap<>();
     private final Map<String, Candidate> pending = new LinkedHashMap<>();
+    private final Map<File, Long> filesBeingWritten = new ConcurrentHashMap<>();
     private final AtomicBoolean eventQueued = new AtomicBoolean();
     private final Runnable tick = this::reconcile;
     private volatile boolean stopped;
@@ -168,6 +171,8 @@ public final class DownloadService extends Service {
         }
 
         updateCandidates(snapshot);
+        long now = SystemClock.elapsedRealtime();
+        filesBeingWritten.entrySet().removeIf(entry -> entry.getValue() <= now);
         checkNext();
     }
 
@@ -234,6 +239,10 @@ public final class DownloadService extends Service {
                 ready = Math.max(ready, candidate.sourceReadyAt);
             }
             if (ready <= now) {
+                if (deferWhileDownloading(new File(root, entry.getKey()), candidate)) {
+                    delay = Math.min(delay, candidate.retryAt - now);
+                    continue;
+                }
                 status = "Проверяем файл";
                 check(entry.getKey(), candidate);
                 schedule(500);
@@ -260,7 +269,7 @@ public final class DownloadService extends Service {
             File file = new File(root, path);
             String format = FileFormatExceptions.match(file, candidate.stamp, formats);
             if (!format.isEmpty()) {
-                if (history.submission(path, candidate.stamp) == null) {
+                if (history.submission(path, candidate.stamp) == null && !deferWhileDownloading(file, candidate)) {
                     skipByRule(path, candidate, null, format);
                     return 0;
                 }
@@ -285,12 +294,22 @@ public final class DownloadService extends Service {
             }
             if (SiteExceptions.matches(candidate.sourceHost, domains)
                     && candidate.stamp.matches(DownloadDirectory.stamp(file))
-                    && history.submission(path, candidate.stamp) == null) {
+                    && history.submission(path, candidate.stamp) == null && !deferWhileDownloading(file, candidate)) {
                 skipByRule(path, candidate, candidate.sourceHost, null);
                 return 0;
             }
         }
         return next;
+    }
+
+    private boolean deferWhileDownloading(File file, Candidate candidate) {
+        long now = SystemClock.elapsedRealtime();
+        long writingUntil = filesBeingWritten.getOrDefault(file, 0L);
+        if (writingUntil <= now && !DownloadOrigin.isPending(getContentResolver(), file)) {
+            return false;
+        }
+        candidate.retryAt = Math.max(candidate.retryAt, now + SETTLE_MS);
+        return true;
     }
 
     private String excludedOrigin(File file, Candidate candidate) {
@@ -385,13 +404,14 @@ public final class DownloadService extends Service {
             pending.remove(path);
             return;
         }
-        if (skipCurrentException(path, candidate, file)) {
+        if (deferWhileDownloading(file, candidate) || skipCurrentException(path, candidate, file)) {
             return;
         }
         waitFor(API_INTERVAL_MS, "Очередь VirusTotal");
         VirusTotal.Report report = VirusTotal.lookup(hash, apiKey);
         if (candidate.stamp.matches(DownloadDirectory.stamp(file))) {
             if ("unknown".equals(report.verdict) && autoUploadAllowed()
+                    && !UploadPackage.extension(file.getName()).isEmpty()
                     && candidate.stamp.size > 0 && candidate.stamp.size <= VirusTotal.MAX_UPLOAD_BYTES) {
                 candidate.unknownHash = hash;
             } else {
@@ -401,7 +421,8 @@ public final class DownloadService extends Service {
     }
 
     private void uploadUnknown(String path, Candidate candidate, File file, String apiKey) throws IOException {
-        if (!autoUploadAllowed()) {
+        String extension = UploadPackage.extension(file.getName());
+        if (!autoUploadAllowed() || extension.isEmpty()) {
             record(path, candidate, new VirusTotal.Report(candidate.unknownHash, "unknown", 0, 0, 0));
             return;
         }
@@ -411,17 +432,12 @@ public final class DownloadService extends Service {
                 pending.remove(path);
                 return;
             }
-            if (!autoUploadAllowed()) {
+            if (!autoUploadAllowed() || !UploadPackage.isPackage(staged, extension)) {
                 record(path, candidate, new VirusTotal.Report(candidate.unknownHash, "unknown", 0, 0, 0));
                 return;
             }
-            if (skipCurrentException(path, candidate, file)) {
+            if (deferWhileDownloading(file, candidate) || skipCurrentException(path, candidate, file)) {
                 return;
-            }
-            String name = file.getName();
-            String extension = name.contains(".") ? name.substring(name.lastIndexOf('.')) : "";
-            if (!extension.matches("\\.[A-Za-z0-9]{1,12}")) {
-                extension = "";
             }
             long started = System.currentTimeMillis();
             history.saveSubmission(path, candidate.stamp, new History.Submission(candidate.unknownHash, "", started));
@@ -543,11 +559,24 @@ public final class DownloadService extends Service {
         });
         for (File directory : current) {
             if (!watchers.containsKey(directory)) {
-                FileObserver observer = new FileObserver(directory, FileObserver.CLOSE_WRITE | FileObserver.CREATE
+                FileObserver observer = new FileObserver(directory, FileObserver.CLOSE_WRITE | FileObserver.CREATE | FileObserver.MODIFY
                         | FileObserver.MOVED_TO | FileObserver.MOVED_FROM | FileObserver.DELETE
                         | FileObserver.DELETE_SELF | FileObserver.MOVE_SELF) {
                     @Override public void onEvent(int event, String path) {
-                        if (!stopped && eventQueued.compareAndSet(false, true)) {
+                        if (stopped) {
+                            return;
+                        }
+                        if (path != null && DownloadDirectory.isDownloadName(path)) {
+                            File file = new File(directory, path);
+                            if ((event & (FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO | FileObserver.MOVED_FROM
+                                    | FileObserver.DELETE)) != 0) {
+                                filesBeingWritten.remove(file);
+                            } else if ((event & (FileObserver.CREATE | FileObserver.MODIFY)) != 0 && file.isFile()) {
+                                filesBeingWritten.put(file, SystemClock.elapsedRealtime() + WRITE_EVENT_TIMEOUT_MS);
+                                return;
+                            }
+                        }
+                        if (eventQueued.compareAndSet(false, true)) {
                             worker.postDelayed(() -> {
                                 eventQueued.set(false);
                                 reconcile();

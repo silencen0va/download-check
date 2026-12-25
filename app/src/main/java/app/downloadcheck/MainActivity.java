@@ -192,7 +192,7 @@ public final class MainActivity extends Activity {
         add(settingsDetails, actions, 8);
         rule(settingsDetails, 12);
         add(settingsDetails, autoUploadSwitch(), 8);
-        add(settingsDetails, label("Если отчёта нет, отправим файл целиком, если он не больше 32 МБ.",
+        add(settingsDetails, label("Автоотправка работает для APK, APKS, APKM и XAPK до 32 МБ.",
                 13, SECONDARY, REGULAR), 0);
         add(settingsDetails, label("Для поиска отчёта отправляем только хэш файла (SHA‑256).",
                 13, SECONDARY, REGULAR), 8);
@@ -500,7 +500,7 @@ public final class MainActivity extends Activity {
     private Switch autoUploadSwitch() {
         SharedPreferences preferences = getSharedPreferences(DownloadService.SETTINGS, MODE_PRIVATE);
         Switch toggle = new Switch(this);
-        toggle.setText("Отправлять файлы без отчёта");
+        toggle.setText("Отправлять Android-пакеты без отчёта");
         toggle.setTextColor(TEXT);
         toggle.setTextSize(14);
         toggle.setTypeface(MEDIUM);
@@ -514,10 +514,10 @@ public final class MainActivity extends Activity {
                 return;
             }
             AlertDialog consent = new AlertDialog.Builder(this)
-                    .setTitle("Отправлять файлы в VirusTotal?")
-                    .setMessage("Если отчёта нет, приложение отправит файл до 32 МБ целиком. "
-                            + "Партнёры VirusTotal могут получить доступ к отправленному файлу. "
-                            + "Оставьте эту настройку выключенной, если скачиваете личные или рабочие документы.")
+                    .setTitle("Отправлять Android-пакеты в VirusTotal?")
+                    .setMessage("Если отчёта нет, приложение отправит пакет до 32 МБ целиком. "
+                            + "Партнёры VirusTotal могут получить к нему доступ. "
+                            + "Оставьте настройку выключенной для частных и рабочих сборок.")
                     .setPositiveButton("Разрешить", (dialog, which) -> preferences.edit()
                             .putBoolean(DownloadService.AUTO_UPLOAD, true).apply())
                     .setNegativeButton("Отмена", (dialog, which) -> toggle.setChecked(false))
