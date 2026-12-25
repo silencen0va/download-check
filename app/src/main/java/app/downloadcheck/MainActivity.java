@@ -60,6 +60,7 @@ public final class MainActivity extends Activity {
     private static final int SECONDARY = 0xffbac5c0;
     private static final int MUTED = 0xff9aa9a1;
     private static final int ACCENT = 0xffa8e7cd;
+    private static final int GREEN = 0xff73dfa3;
     private static final int ALERT = 0xffffae9e;
     private static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -80,6 +81,10 @@ public final class MainActivity extends Activity {
     private Button notificationAccess;
     private EditText apiKey;
     private TextView keyStatus;
+    private ImageView savedMark;
+    private TextView siteCount;
+    private TextView formatCount;
+    private UpdateDialog updates;
     private View settingsHeader;
     private ImageView settingsChevron;
     private LinearLayout settingsDetails;
@@ -104,11 +109,25 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
 
         LinearLayout header = row();
-        icon(header, R.drawable.ic_check, SECONDARY, 20, 0);
-        wide(header, label("Download Check", 18, TEXT, MEDIUM), 8);
+        updates = new UpdateDialog(this);
+        wide(header, label("Download Check", 18, TEXT, MEDIUM), 0);
+        Button update = button("Обновления", false, view -> updates.check());
+        update.setTextColor(ACCENT);
+        update.setBackground(ripple(BACKGROUND, 8, 0));
+        update.setPadding(dp(8), 0, dp(4), 0);
+        header.addView(update);
         add(content, header, 0);
-        add(content, monitorPanel(), 20);
+        add(content, monitorPanel(), 8);
         add(content, settingsPanel(), 16);
+        TextView exceptions = label("Исключения", 20, TEXT, MEDIUM);
+        exceptions.setAccessibilityHeading(true);
+        add(content, exceptions, 20);
+        LinearLayout rules = panel(0);
+        siteCount = exceptionRow(rules, R.drawable.ic_site, "Сайты без проверки", this::showSiteExceptions);
+        rule(rules, 0);
+        formatCount = exceptionRow(rules, R.drawable.ic_file, "Форматы без проверки", this::showFormatExceptions);
+        add(content, rules, 10);
+        updateCounts();
 
         TextView historyTitle = label("История проверок", 22, TEXT, MEDIUM);
         historyTitle.setAccessibilityHeading(true);
@@ -156,9 +175,12 @@ public final class MainActivity extends Activity {
         header.setPadding(dp(16), dp(12), dp(16), dp(12));
         header.setMinimumHeight(dp(64));
         LinearLayout title = column();
-        add(title, label("Настройки VirusTotal", 16, TEXT, MEDIUM), 0);
-        keyStatus = label("", 13, MUTED, REGULAR);
-        add(title, keyStatus, 4);
+        add(title, label("Ключ API VirusTotal", 16, TEXT, MEDIUM), 0);
+        LinearLayout status = row();
+        savedMark = icon(status, R.drawable.ic_saved, GREEN, 17, 0);
+        keyStatus = label("", 14, MUTED, REGULAR);
+        wide(status, keyStatus, 0);
+        add(title, status, 4);
         wide(header, title, 0);
         settingsChevron = icon(header, R.drawable.ic_chevron, MUTED, 20, 8);
         clickSurface(header, PANEL, 16, view -> setSettingsOpen(!settingsOpen));
@@ -168,7 +190,6 @@ public final class MainActivity extends Activity {
         settingsDetails = column();
         settingsDetails.setPadding(dp(16), 0, dp(16), dp(16));
         rule(settingsDetails, 0);
-        add(settingsDetails, label("Ключ API", 14, SECONDARY, MEDIUM), 12);
         apiKey = new EditText(this);
         apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         apiKey.setTypeface(REGULAR);
@@ -181,26 +202,45 @@ public final class MainActivity extends Activity {
         apiKey.setBackground(shape(RAISED, 8, HAIRLINE));
         apiKey.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         apiKey.setSaveEnabled(false);
-        updateKeyHint();
-        add(settingsDetails, apiKey, 8);
+        add(settingsDetails, apiKey, 12);
 
         LinearLayout actions = row();
-        wide(actions, button("Сохранить ключ", false, view -> saveKey()), 0);
+        wide(actions, button("Сохранить", false, view -> saveKey()), 0);
         Button getKey = button("Получить ключ", false, view -> openUrl(API_KEY_URL));
         styleButton(getKey, false, true);
         wide(actions, getKey, 8);
         add(settingsDetails, actions, 8);
-        rule(settingsDetails, 12);
-        add(settingsDetails, autoUploadSwitch(), 8);
-        add(settingsDetails, label("Автоотправка работает для APK, APKS, APKM и XAPK до 32 МБ.",
-                13, SECONDARY, REGULAR), 0);
-        add(settingsDetails, label("Для поиска отчёта отправляем только хэш файла (SHA‑256).",
-                13, SECONDARY, REGULAR), 8);
-        rule(settingsDetails, 12);
-        add(settingsDetails, button("Сайты без проверки", false, view -> showSiteExceptions()), 12);
-        add(settingsDetails, button("Форматы без проверки", false, view -> showFormatExceptions()), 8);
         add(panel, settingsDetails, 0);
+        rule(panel, 0);
+        Switch upload = autoUploadSwitch();
+        upload.setPadding(dp(16), dp(8), dp(16), dp(8));
+        add(panel, upload, 0);
+        updateKeyHint();
         return panel;
+    }
+
+    private TextView exceptionRow(LinearLayout parent, int drawable, String name, Runnable show) {
+        LinearLayout item = row();
+        item.setPadding(dp(16), dp(10), dp(16), dp(10));
+        item.setMinimumHeight(dp(54));
+        icon(item, drawable, ACCENT, 20, 0);
+        wide(item, label(name, 15, TEXT, REGULAR), 12);
+        TextView count = label("", 14, MUTED, REGULAR);
+        item.addView(count);
+        icon(item, R.drawable.ic_chevron, MUTED, 18, 8);
+        clickSurface(item, PANEL, 16, view -> show.run());
+        add(parent, item, 0);
+        return count;
+    }
+
+    private void updateCounts() {
+        SharedPreferences preferences = getSharedPreferences(DownloadService.SETTINGS, MODE_PRIVATE);
+        int sites = SiteExceptions.customDomains(preferences).size();
+        if (preferences.getBoolean(SiteExceptions.PINTEREST, false)) {
+            sites++;
+        }
+        siteCount.setText(Integer.toString(sites));
+        formatCount.setText(Integer.toString(FileFormatExceptions.selected(preferences).size()));
     }
 
     private void showSiteExceptions() {
@@ -262,6 +302,7 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Сайты без проверки")
                 .setView(scroll)
+                .setOnDismissListener(ignored -> updateCounts())
                 .setPositiveButton("Готово", null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
@@ -349,6 +390,7 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Форматы без проверки")
                 .setView(scroll)
+                .setOnDismissListener(ignored -> updateCounts())
                 .setPositiveButton("Готово", null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
@@ -390,6 +432,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        updates.resume();
         refresh();
     }
 
@@ -399,6 +442,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        updates.close();
         database.shutdownNow();
         super.onDestroy();
     }
@@ -464,8 +508,11 @@ public final class MainActivity extends Activity {
 
     private void updateKeyHint() {
         boolean saved = ApiKey.isSaved(this);
-        apiKey.setHint(saved ? "Вставьте новый ключ" : "Вставьте ключ VirusTotal");
-        keyStatus.setText(saved ? "Ключ сохранён" : "Нужен ключ API");
+        apiKey.setHint(saved ? "Новый ключ для замены" : "Вставьте ключ VirusTotal");
+        savedMark.setVisibility(saved ? View.VISIBLE : View.GONE);
+        keyStatus.setPadding(saved ? dp(6) : 0, 0, 0, 0);
+        keyStatus.setTextColor(saved ? GREEN : SECONDARY);
+        keyStatus.setText(saved ? "Ключ сохранён" : "Добавьте ключ для проверки");
     }
 
     private void setSettingsOpen(boolean open) {
@@ -500,7 +547,7 @@ public final class MainActivity extends Activity {
     private Switch autoUploadSwitch() {
         SharedPreferences preferences = getSharedPreferences(DownloadService.SETTINGS, MODE_PRIVATE);
         Switch toggle = new Switch(this);
-        toggle.setText("Отправлять Android-пакеты без отчёта");
+        toggle.setText("Отправлять пакеты без отчёта");
         toggle.setTextColor(TEXT);
         toggle.setTextSize(14);
         toggle.setTypeface(MEDIUM);
@@ -515,7 +562,7 @@ public final class MainActivity extends Activity {
             }
             AlertDialog consent = new AlertDialog.Builder(this)
                     .setTitle("Отправлять Android-пакеты в VirusTotal?")
-                    .setMessage("Если отчёта нет, приложение отправит пакет до 32 МБ целиком. "
+                    .setMessage("Сначала проверяем хэш файла. Если отчёта нет, приложение отправит APK, APKS, APKM или XAPK до 32 МБ целиком. "
                             + "Партнёры VirusTotal могут получить к нему доступ. "
                             + "Оставьте настройку выключенной для частных и рабочих сборок.")
                     .setPositiveButton("Разрешить", (dialog, which) -> preferences.edit()
