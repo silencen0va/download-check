@@ -1,0 +1,9 @@
+/.build/
+/.gradle/
+/app/build/
+/local.properties
+/DownloadCheck.apk
+/.idea/
+*.iml
+*.jks
+*.keystore

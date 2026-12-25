@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A8E7CD</item>
+        <item name="android:alertDialogTheme">@style/AppDialogTheme</item>
+        <item name="android:colorBackground">#141818</item>
+        <item name="android:windowBackground">#141818</item>
+        <item name="android:statusBarColor">#141818</item>
+        <item name="android:navigationBarColor">#141818</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="AppDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A8E7CD</item>
+        <item name="android:windowBackground">@drawable/dialog_surface</item>
+        <item name="android:textColorPrimary">#F0F4F1</item>
+        <item name="android:textColorSecondary">#BAC5C0</item>
+    </style>
+    <style name="ConfirmationTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>
